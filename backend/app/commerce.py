@@ -6,6 +6,9 @@ HTTP or MCP-tool error as appropriate.
 """
 from datetime import datetime, timedelta
 
+from typing import Optional
+
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -14,7 +17,7 @@ from app.models import (
     Cart, CartItem, Dish, Restaurant, User, Confirmation, Order, OrderItem,
     OrderStatus, OrderStatusLog,
 )
-from app.routers.restaurants import _user_location
+from app.schemas import RestaurantOut
 
 BUDGET_CONFIRM_THRESHOLD = 2000
 
@@ -24,6 +27,100 @@ class CommerceError(Exception):
         self.code = code
         self.message = message
         super().__init__(message)
+
+
+def user_location(db: Session, user: User) -> tuple[float, float]:
+    profile = user.profile
+    if profile and profile.lat is not None and profile.lng is not None:
+        return profile.lat, profile.lng
+    # fall back to the centroid of restaurants in the user's city
+    city = profile.city if profile else None
+    row = (
+        db.query(func.avg(Restaurant.lat), func.avg(Restaurant.lng))
+        .filter(Restaurant.city == city)
+        .first()
+    )
+    if row and row[0] is not None:
+        return float(row[0]), float(row[1])
+    return 12.9716, 77.5946  # Bengaluru fallback
+
+
+def search_restaurants(
+    db: Session,
+    user: User,
+    city: Optional[str] = None,
+    cuisine: Optional[str] = None,
+    veg_only: bool = False,
+    max_price_band: Optional[int] = None,
+    min_rating: Optional[float] = None,
+    max_eta_minutes: Optional[int] = None,
+    only_open: bool = True,
+    limit: int = 20,
+) -> list[RestaurantOut]:
+    q = db.query(Restaurant)
+    if city:
+        q = q.filter(Restaurant.city.ilike(city))
+    if cuisine:
+        q = q.filter(Restaurant.cuisine.ilike(f"%{cuisine}%"))
+    if max_price_band:
+        q = q.filter(Restaurant.price_band <= max_price_band)
+    if min_rating:
+        q = q.filter(Restaurant.rating >= min_rating)
+    if only_open:
+        q = q.filter(Restaurant.is_open.is_(True))
+    if veg_only:
+        veg_restaurant_ids = db.query(Dish.restaurant_id).filter(Dish.veg_type == "veg").subquery()
+        q = q.filter(Restaurant.id.in_(veg_restaurant_ids))
+
+    user_lat, user_lng = user_location(db, user)
+    restaurants = q.all()
+    min_prep_by_restaurant = dict(
+        db.query(Dish.restaurant_id, func.min(Dish.prep_minutes))
+        .filter(Dish.restaurant_id.in_([r.id for r in restaurants]))
+        .group_by(Dish.restaurant_id)
+        .all()
+    )
+
+    results = []
+    for r in restaurants:
+        min_prep = min_prep_by_restaurant.get(r.id, 15)
+        eta = eta_minutes(min_prep, r.lat, r.lng, user_lat, user_lng)
+        if max_eta_minutes is not None and eta > max_eta_minutes:
+            continue
+        out = RestaurantOut.model_validate(r)
+        out.eta_minutes = eta
+        results.append(out)
+
+    results.sort(key=lambda r: (-r.rating,))
+    return results[:limit]
+
+
+def get_menu(
+    db: Session,
+    restaurant_id: str,
+    veg_only: bool = False,
+    max_spice: Optional[int] = None,
+    max_price: Optional[int] = None,
+    exclude_allergens: Optional[list[str]] = None,
+) -> list[Dish]:
+    restaurant = db.get(Restaurant, restaurant_id)
+    if not restaurant:
+        raise CommerceError("restaurant_not_found", f"No restaurant with id {restaurant_id}")
+
+    q = db.query(Dish).filter(Dish.restaurant_id == restaurant_id)
+    if veg_only:
+        q = q.filter(Dish.veg_type == "veg")
+    if max_spice is not None:
+        q = q.filter(Dish.spice_level <= max_spice)
+    if max_price is not None:
+        q = q.filter(Dish.price <= max_price)
+
+    dishes = q.all()
+    if exclude_allergens:
+        excluded = {a.strip().lower() for a in exclude_allergens if a.strip()}
+        dishes = [d for d in dishes if not (excluded & {a.lower() for a in (d.allergens or [])})]
+
+    return dishes
 
 
 def _get_or_create_cart(db: Session, user: User) -> Cart:
@@ -116,7 +213,7 @@ def preview_order(db: Session, user: User) -> Confirmation:
     if profile and profile.budget and subtotal > profile.budget:
         raise CommerceError("over_budget", f"Total ₹{subtotal} exceeds your budget of ₹{profile.budget}")
 
-    user_lat, user_lng = _user_location(db, user)
+    user_lat, user_lng = user_location(db, user)
     max_prep = max(item.dish.prep_minutes for item in cart.items)
     eta = eta_minutes(max_prep, restaurant.lat, restaurant.lng, user_lat, user_lng)
 

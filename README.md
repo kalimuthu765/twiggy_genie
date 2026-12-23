@@ -63,11 +63,42 @@ Two ways to get a bearer token for the MCP server (`/mcp`):
 
 ## Connecting an MCP client
 
-Point Claude Desktop / Cursor / MCP Inspector at:
+The MCP server speaks Streamable HTTP at `/mcp` and requires a bearer token
+per request (same JWTs as the REST API). Point Claude Desktop, Cursor, or
+MCP Inspector at:
 
 - URL: `https://<your-deployed-backend>/mcp` (or `http://localhost:8000/mcp` locally)
 - Transport: Streamable HTTP
 - Auth: `Authorization: Bearer <token from /api/eval/token or /api/auth/login>`
+
+Claude Desktop config (`claude_desktop_config.json`) example:
+
+```json
+{
+  "mcpServers": {
+    "twiggy": {
+      "url": "http://localhost:8000/mcp",
+      "headers": { "Authorization": "Bearer <your token>" }
+    }
+  }
+}
+```
+
+MCP Inspector:
+
+```bash
+npx @modelcontextprotocol/inspector
+```
+
+then connect to `http://localhost:8000/mcp` (Streamable HTTP) with the same
+`Authorization: Bearer <token>` header. (Verified in this environment using
+the official `mcp` Python SDK's own client over the real protocol --
+`initialize`, `list_tools`, `call_tool`, including the guardrail and
+confirmation-flow error paths -- since Node/`npx` wasn't available here;
+Inspector itself talks the identical Streamable HTTP protocol.)
+
+Tools exposed: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`,
+`preview_order`, `place_order`, `track_order`, `cancel_order`.
 
 ## Feature status
 
@@ -75,10 +106,10 @@ Point Claude Desktop / Cursor / MCP Inspector at:
 |---|---|
 | Auth + profile (M1) | ✅ |
 | Commerce API: search/menu/cart/orders + lifecycle simulator (M2) | ✅ |
-| MCP server, 8 tools, confirmation flow (M3) | 🚧 Day 2 |
-| Genie agent: multi-turn, clarify, confirm-before-order (M4) | 🚧 Day 3 |
-| Guardrails in code: diet/allergen/budget/injection (M5) | ✅ (commerce API) / 🚧 agent-level |
-| Evals script, 25+ intents (M6) | 🚧 Day 4 |
+| MCP server, 8 tools, confirmation flow (M3) | ✅ |
+| Genie agent: multi-turn, clarify, confirm-before-order (M4) | 🚧 |
+| Guardrails in code: diet/allergen/budget/injection (M5) | ✅ |
+| Evals script, 25+ intents (M6) | 🚧 |
 | Streaming + tool trace (G1) | 🚧 |
 | Preference memory (G2) | ⬜ |
 | Live tracking push (G3) | ⬜ |

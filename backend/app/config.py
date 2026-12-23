@@ -7,6 +7,7 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 10080
     confirmation_ttl_seconds: int = 120
+    mcp_issuer_url: str = "http://localhost:8000"
 
     class Config:
         env_file = ".env"
