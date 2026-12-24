@@ -38,6 +38,14 @@ cp .env.example .env.local   # VITE_API_URL=http://localhost:8000
 npm run dev
 ```
 
+Open `http://localhost:5173`, sign up with a diet/allergens/budget/city, and chat.
+
+Genie's agent (`backend/app/agent.py`) needs a Groq API key for tool-calling --
+set `GROQ_API_KEY` in `backend/.env` (get one free at console.groq.com). It
+calls the exact same tool implementations as the MCP server
+(`app/tool_impl.py`, on top of `app/commerce.py`), just in-process instead of
+over `/mcp`, so guardrails behave identically either way.
+
 ## Getting a test token
 
 Two ways to get a bearer token for the MCP server (`/mcp`):
@@ -91,11 +99,10 @@ npx @modelcontextprotocol/inspector
 ```
 
 then connect to `http://localhost:8000/mcp` (Streamable HTTP) with the same
-`Authorization: Bearer <token>` header. (Verified in this environment using
-the official `mcp` Python SDK's own client over the real protocol --
-`initialize`, `list_tools`, `call_tool`, including the guardrail and
-confirmation-flow error paths -- since Node/`npx` wasn't available here;
-Inspector itself talks the identical Streamable HTTP protocol.)
+`Authorization: Bearer <token>` header. Also verified directly with the
+official `mcp` Python SDK's own client over the real protocol --
+`initialize`, `list_tools`, `call_tool` for all 8 tools, including the
+guardrail and confirmation-flow error paths.
 
 Tools exposed: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`,
 `preview_order`, `place_order`, `track_order`, `cancel_order`.
@@ -107,12 +114,25 @@ Tools exposed: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`,
 | Auth + profile (M1) | ✅ |
 | Commerce API: search/menu/cart/orders + lifecycle simulator (M2) | ✅ |
 | MCP server, 8 tools, confirmation flow (M3) | ✅ |
-| Genie agent: multi-turn, clarify, confirm-before-order (M4) | 🚧 |
+| Genie agent: multi-turn, clarify, confirm-before-order (M4) | ✅ |
 | Guardrails in code: diet/allergen/budget/injection (M5) | ✅ |
 | Evals script, 25+ intents (M6) | 🚧 |
-| Streaming + tool trace (G1) | 🚧 |
+| Streaming + tool trace (G1) | ✅ (word-chunked streaming of the final reply; tool calls/results shown live as they happen) |
 | Preference memory (G2) | ⬜ |
 | Live tracking push (G3) | ⬜ |
+
+## Known limitation: Groq free-tier rate limit
+
+The `GROQ_API_KEY` used for Genie's agent is on Groq's free tier, capped at
+8,000 tokens/minute org-wide regardless of model. A single ordering
+conversation (search + menu + add + preview, each round-trip resending the
+growing message history) can approach that ceiling, especially for
+multi-restaurant comparisons; the OpenAI client's built-in retry handles the
+`429`s but each retry adds a few seconds. `app/agent.py` strips verbose/
+untrusted fields (notably `description`) from what's sent back to the model
+to keep well under this limit, and the eval script (below) paces requests
+accordingly. A paid Groq tier removes this ceiling entirely -- nothing else
+about the integration changes.
 
 ## AI usage log
 

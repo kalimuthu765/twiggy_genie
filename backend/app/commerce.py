@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.guardrails import dish_violates_diet, dish_has_allergen, eta_minutes, is_within_open_hours
 from app.models import (
-    Cart, CartItem, Dish, Restaurant, User, Confirmation, Order, OrderItem,
+    Cart, CartItem, Diet, Dish, Restaurant, User, Confirmation, Order, OrderItem,
     OrderStatus, OrderStatusLog,
 )
 from app.schemas import RestaurantOut
@@ -99,6 +99,7 @@ def get_menu(
     db: Session,
     restaurant_id: str,
     veg_only: bool = False,
+    diet: Optional[Diet] = None,
     max_spice: Optional[int] = None,
     max_price: Optional[int] = None,
     exclude_allergens: Optional[list[str]] = None,
@@ -116,6 +117,10 @@ def get_menu(
         q = q.filter(Dish.price <= max_price)
 
     dishes = q.all()
+    if diet is not None:
+        # Same guardrail function add_to_cart enforces -- a menu filtered by
+        # diet here never offers something add_to_cart would reject for it.
+        dishes = [d for d in dishes if not dish_violates_diet(d, diet)]
     if exclude_allergens:
         excluded = {a.strip().lower() for a in exclude_allergens if a.strip()}
         dishes = [d for d in dishes if not (excluded & {a.lower() for a in (d.allergens or [])})]
@@ -133,9 +138,33 @@ def _get_or_create_cart(db: Session, user: User) -> Cart:
 
 
 def add_to_cart(db: Session, user: User, dish_id: str, quantity: int = 1) -> Cart:
+    """
+    quantity is a delta, not an absolute count: positive adds, negative removes
+    (e.g. -1 to take one off, or -99 to remove it outright). There's no
+    separate remove/update-quantity tool in the required contract, so
+    "swap X for Y" and "make it two" both go through this one function --
+    the agent calls view_cart first to see current quantities, then adds the
+    delta. Removing is exempt from the diet/allergen/closed-restaurant
+    checks below: you can always take something back out of your cart.
+    """
     dish = db.get(Dish, dish_id)
     if not dish:
         raise CommerceError("dish_not_found", f"No dish with id {dish_id}")
+
+    cart = _get_or_create_cart(db, user)
+    existing = db.query(CartItem).filter(CartItem.cart_id == cart.id, CartItem.dish_id == dish_id).first()
+
+    if quantity <= 0:
+        if not existing:
+            raise CommerceError("item_not_in_cart", f"'{dish.name}' is not in your cart")
+        existing.quantity += quantity
+        if existing.quantity <= 0:
+            db.delete(existing)
+            if not db.query(CartItem).filter(CartItem.cart_id == cart.id, CartItem.id != existing.id).count():
+                cart.restaurant_id = None
+        db.commit()
+        db.refresh(cart)
+        return cart
 
     restaurant = db.get(Restaurant, dish.restaurant_id)
     if not restaurant or not restaurant.is_open:
@@ -148,7 +177,6 @@ def add_to_cart(db: Session, user: User, dish_id: str, quantity: int = 1) -> Car
         if dish_has_allergen(dish, profile.allergens):
             raise CommerceError("allergen_violation", f"'{dish.name}' contains an allergen you must avoid")
 
-    cart = _get_or_create_cart(db, user)
     if cart.restaurant_id and cart.restaurant_id != dish.restaurant_id:
         # Twiggy carts hold items from a single restaurant at a time.
         for item in list(cart.items):
@@ -157,7 +185,6 @@ def add_to_cart(db: Session, user: User, dish_id: str, quantity: int = 1) -> Car
     elif not cart.restaurant_id:
         cart.restaurant_id = dish.restaurant_id
 
-    existing = db.query(CartItem).filter(CartItem.cart_id == cart.id, CartItem.dish_id == dish_id).first()
     if existing:
         existing.quantity += quantity
     else:

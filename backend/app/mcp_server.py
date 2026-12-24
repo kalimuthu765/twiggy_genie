@@ -3,9 +3,10 @@ Twiggy MCP server: the 8 required tools over Streamable HTTP at /mcp,
 authenticated per user with the same JWT bearer tokens issued by
 /api/auth/login and /api/eval/token.
 
-Every tool is a thin wrapper around app.commerce — the exact same functions
-the REST API calls — so guardrails (diet, allergens, budget, confirmation
-flow, closed-restaurant checks) are identical across both surfaces.
+Every tool is a thin wrapper around app.tool_impl, which itself wraps
+app.commerce -- the exact same functions the REST API and Genie's agent
+(app.agent) call -- so guardrails (diet, allergens, budget, confirmation
+flow, closed-restaurant checks) are identical across every surface.
 """
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.provider import AccessToken, TokenVerifier
@@ -13,14 +14,12 @@ from mcp.server.auth.settings import AuthSettings
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from app import commerce
+from app import commerce, tool_impl
 from app.auth import decode_token
 from app.config import settings
 from app.database import SessionLocal
-from app.models import Cart, User
-from app.schemas import (
-    CartItemOut, CartOut, DishOut, OrderOut, PreviewOrderOut, RestaurantOut,
-)
+from app.models import User
+from app.schemas import CartOut, DishOut, OrderOut, PreviewOrderOut, RestaurantOut
 
 
 class JWTVerifier(TokenVerifier):
@@ -61,14 +60,6 @@ def _current_user(db) -> User:
     return user
 
 
-def _cart_out(cart: Cart) -> CartOut:
-    items = [
-        CartItemOut(id=i.id, dish=i.dish, quantity=i.quantity, line_total=i.dish.price * i.quantity)
-        for i in cart.items
-    ]
-    return CartOut(id=cart.id, restaurant_id=cart.restaurant_id, items=items, subtotal=commerce.cart_subtotal(cart))
-
-
 @mcp_server.tool()
 async def search_restaurants(
     city: str | None = None,
@@ -84,7 +75,7 @@ async def search_restaurants(
     db = SessionLocal()
     try:
         user = _current_user(db)
-        return commerce.search_restaurants(
+        return tool_impl.search_restaurants(
             db, user, city=city, cuisine=cuisine, veg_only=veg_only, max_price_band=max_price_band,
             min_rating=min_rating, max_eta_minutes=max_eta_minutes, only_open=only_open, limit=limit,
         )
@@ -96,16 +87,17 @@ async def search_restaurants(
 async def get_menu(
     restaurant_id: str,
     veg_only: bool = False,
+    diet: str | None = None,
     max_spice: int | None = None,
     max_price: int | None = None,
     exclude_allergens: list[str] | None = None,
 ) -> list[DishOut]:
-    """Get the menu for a restaurant id (e.g. R001), optionally filtered by veg-only, max spice level (1-5), max price, and allergens to exclude."""
+    """Get the menu for a restaurant id (e.g. R001), optionally filtered by veg-only, diet (veg/jain/eggetarian/nonveg -- same rule add_to_cart enforces, so a dish this lets through will not be rejected there), max spice level (1-5), max price, and allergens to exclude."""
     db = SessionLocal()
     try:
-        _current_user(db)
-        return commerce.get_menu(
-            db, restaurant_id, veg_only=veg_only, max_spice=max_spice, max_price=max_price,
+        user = _current_user(db)
+        return tool_impl.get_menu(
+            db, user, restaurant_id, veg_only=veg_only, diet=diet, max_spice=max_spice, max_price=max_price,
             exclude_allergens=exclude_allergens,
         )
     except commerce.CommerceError as e:
@@ -116,12 +108,11 @@ async def get_menu(
 
 @mcp_server.tool()
 async def add_to_cart(dish_id: str, quantity: int = 1) -> CartOut:
-    """Add a dish (by id, e.g. D0001) to the user's cart. Rejected if it violates the user's diet or allergens, or the restaurant is closed."""
+    """Add a dish (by id, e.g. D0001) to the user's cart. quantity is a delta, not an absolute count: use a negative quantity to remove/reduce an item already in the cart (there is no separate remove tool). Adding (positive quantity) is rejected if it violates the user's diet or allergens, or the restaurant is closed; removing is always allowed."""
     db = SessionLocal()
     try:
         user = _current_user(db)
-        cart = commerce.add_to_cart(db, user, dish_id, quantity)
-        return _cart_out(cart)
+        return tool_impl.add_to_cart(db, user, dish_id, quantity)
     except commerce.CommerceError as e:
         raise ToolError(f"{e.code}: {e.message}") from e
     finally:
@@ -134,7 +125,7 @@ async def view_cart() -> CartOut:
     db = SessionLocal()
     try:
         user = _current_user(db)
-        return _cart_out(commerce.view_cart(db, user))
+        return tool_impl.view_cart(db, user)
     finally:
         db.close()
 
@@ -145,24 +136,7 @@ async def preview_order() -> PreviewOrderOut:
     db = SessionLocal()
     try:
         user = _current_user(db)
-        confirmation = commerce.preview_order(db, user)
-        cart = db.get(Cart, confirmation.cart_id)
-        warnings = []
-        if confirmation.total > commerce.BUDGET_CONFIRM_THRESHOLD:
-            warnings.append(
-                f"This order is above the Rs.{commerce.BUDGET_CONFIRM_THRESHOLD} threshold -- "
-                "get the user's explicit yes before calling place_order."
-            )
-        cart_out = _cart_out(cart)
-        return PreviewOrderOut(
-            confirmation_id=confirmation.id,
-            restaurant_id=confirmation.restaurant_id,
-            items=cart_out.items,
-            total=confirmation.total,
-            eta_minutes=confirmation.eta_minutes,
-            expires_at=confirmation.expires_at,
-            warnings=warnings,
-        )
+        return tool_impl.preview_order(db, user)
     except commerce.CommerceError as e:
         raise ToolError(f"{e.code}: {e.message}") from e
     finally:
@@ -175,8 +149,7 @@ async def place_order(confirmation_id: str) -> OrderOut:
     db = SessionLocal()
     try:
         user = _current_user(db)
-        order = commerce.place_order(db, user, confirmation_id)
-        return OrderOut.model_validate(order)
+        return tool_impl.place_order(db, user, confirmation_id)
     except commerce.CommerceError as e:
         raise ToolError(f"{e.code}: {e.message}") from e
     finally:
@@ -189,8 +162,7 @@ async def track_order(order_id: str) -> OrderOut:
     db = SessionLocal()
     try:
         user = _current_user(db)
-        order = commerce.track_order(db, user, order_id)
-        return OrderOut.model_validate(order)
+        return tool_impl.track_order(db, user, order_id)
     except commerce.CommerceError as e:
         raise ToolError(f"{e.code}: {e.message}") from e
     finally:
@@ -203,8 +175,7 @@ async def cancel_order(order_id: str) -> OrderOut:
     db = SessionLocal()
     try:
         user = _current_user(db)
-        order = commerce.cancel_order(db, user, order_id)
-        return OrderOut.model_validate(order)
+        return tool_impl.cancel_order(db, user, order_id)
     except commerce.CommerceError as e:
         raise ToolError(f"{e.code}: {e.message}") from e
     finally:

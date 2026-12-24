@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.database import Base, engine
 from app.mcp_server import mcp_server
-from app.routers import auth, restaurants, cart, orders, eval as eval_router
+from app.routers import auth, restaurants, cart, orders, eval as eval_router, chat
 from app.simulator import simulator_loop
 
 Base.metadata.create_all(bind=engine)
@@ -44,6 +44,7 @@ app.include_router(restaurants.router)
 app.include_router(cart.router)
 app.include_router(orders.router)
 app.include_router(eval_router.router)
+app.include_router(chat.router)
 
 
 @app.get("/health")

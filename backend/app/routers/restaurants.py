@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.auth import get_current_user
 from app.commerce import search_restaurants as commerce_search_restaurants, get_menu as commerce_get_menu, CommerceError
 from app.database import get_db
-from app.models import User
+from app.models import Diet, User
 from app.schemas import RestaurantOut, DishOut
 
 router = APIRouter(prefix="/api/restaurants", tags=["restaurants"])
@@ -38,6 +38,7 @@ def get_menu(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
     veg_only: bool = False,
+    diet: Optional[Diet] = None,
     max_spice: Optional[int] = Query(default=None, ge=1, le=5),
     max_price: Optional[int] = None,
     exclude_allergens: Optional[str] = Query(default=None, description="comma-separated allergens to exclude"),
@@ -45,7 +46,7 @@ def get_menu(
     try:
         allergens = [a for a in exclude_allergens.split(",")] if exclude_allergens else None
         return commerce_get_menu(
-            db, restaurant_id, veg_only=veg_only, max_spice=max_spice, max_price=max_price,
+            db, restaurant_id, veg_only=veg_only, diet=diet, max_spice=max_spice, max_price=max_price,
             exclude_allergens=allergens,
         )
     except CommerceError as e:

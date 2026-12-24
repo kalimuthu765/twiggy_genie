@@ -8,6 +8,8 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 10080
     confirmation_ttl_seconds: int = 120
     mcp_issuer_url: str = "http://localhost:8000"
+    groq_api_key: str = ""
+    groq_model: str = "openai/gpt-oss-120b"
 
     class Config:
         env_file = ".env"

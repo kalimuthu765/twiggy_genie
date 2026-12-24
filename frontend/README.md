@@ -1,7 +1,17 @@
 # Genie (frontend)
 
-Planned next: React + Vite chat UI using the Vercel AI SDK, calling the
-same MCP tools the backend exposes at `/mcp`. Streaming replies, visible
-tool-call trace, live cart panel, multi-turn edits, one clarifying question
-when ambiguous, and a mandatory cart preview + explicit "yes" before
-`place_order`.
+React + Vite chat UI. Talks to `/api/auth`, `/api/cart`, and the streaming
+`/api/chat` endpoint (Server-Sent Events) on the backend -- see the top-level
+[README](../README.md) for setup and [ARCHITECTURE.md](../ARCHITECTURE.md)
+for how the agent loop works.
+
+```bash
+npm install
+cp .env.example .env.local
+npm run dev
+```
+
+- `src/Login.jsx` — signup/login with diet/allergens/budget/city.
+- `src/Chat.jsx` — message list with a live tool-call trace (🔧 called / ✓ result) and a streamed reply.
+- `src/CartPanel.jsx` — live cart + most recent order status.
+- `src/api.js` — REST calls plus `streamChat()`, which parses the backend's SSE stream.
