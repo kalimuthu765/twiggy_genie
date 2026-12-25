@@ -6,7 +6,7 @@ guardrail grading explicitly tests the MCP server and the agent directly
 (allergen traps, diet traps, budget traps, injected restaurant text).
 """
 import math
-from datetime import datetime
+from datetime import datetime, timezone
 
 from app.models import Dish, Diet
 
@@ -63,7 +63,7 @@ def sanitize_restaurant_text(text: str) -> str:
 
 
 def is_within_open_hours(open_hours: str, now: datetime | None = None) -> bool:
-    now = now or datetime.utcnow()
+    now = now or datetime.now(timezone.utc)
     try:
         start_s, end_s = open_hours.split("-")
         start_h, start_m = (int(x) for x in start_s.split(":"))

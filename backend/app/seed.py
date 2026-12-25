@@ -2,10 +2,20 @@
 import json
 import os
 
+from app.auth import hash_password
 from app.database import Base, engine, SessionLocal
-from app.models import Restaurant, Dish
+from app.models import Diet, Profile, Restaurant, Dish, User
 
 DATASET_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "dataset")
+
+DEMO_USER = {
+    "email": "demo@twiggygenie.com",
+    "password": "demopass123",
+    "city": "Bengaluru",
+    "diet": Diet.veg,
+    "allergens": ["peanut"],
+    "budget": 500,
+}
 
 
 def load_json(name: str):
@@ -56,6 +66,17 @@ def seed():
                 rating=d["rating"],
             ))
         db.commit()
+
+        if not db.query(User).filter(User.email == DEMO_USER["email"]).first():
+            user = User(email=DEMO_USER["email"], password_hash=hash_password(DEMO_USER["password"]))
+            db.add(user)
+            db.flush()
+            db.add(Profile(
+                user_id=user.id, city=DEMO_USER["city"], diet=DEMO_USER["diet"],
+                allergens=DEMO_USER["allergens"], budget=DEMO_USER["budget"],
+            ))
+            db.commit()
+            print(f"Created demo login: {DEMO_USER['email']} / {DEMO_USER['password']}")
 
         print(f"Seeded {len(restaurants)} restaurants and {len(dishes)} dishes.")
     finally:

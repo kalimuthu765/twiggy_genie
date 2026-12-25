@@ -69,7 +69,7 @@ def search_restaurants(
     if only_open:
         q = q.filter(Restaurant.is_open.is_(True))
     if veg_only:
-        veg_restaurant_ids = db.query(Dish.restaurant_id).filter(Dish.veg_type == "veg").subquery()
+        veg_restaurant_ids = db.query(Dish.restaurant_id).filter(Dish.veg_type == "veg")
         q = q.filter(Restaurant.id.in_(veg_restaurant_ids))
 
     user_lat, user_lng = user_location(db, user)

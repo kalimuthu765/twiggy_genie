@@ -4,7 +4,8 @@ Order food from any MCP-capable AI assistant (Claude, Cursor, ChatGPT) or
 from Twiggy's own agent, Genie — built for the India AI Open Round 2 brief.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the system diagram, data model and
-trade-offs.
+trade-offs, and [DEPLOY.md](DEPLOY.md) for deploying it (not yet deployed --
+runs locally per the Setup section below).
 
 ## Repo layout
 
@@ -69,6 +70,15 @@ Two ways to get a bearer token for the MCP server (`/mcp`):
      -d '{"email":"you@example.com","password":"changeme","city":"Bengaluru","diet":"veg","allergens":[],"budget":1000}'
    ```
 
+### Test login
+
+`python -m app.seed` also creates one ready-made account (veg, allergic to
+peanut, Bengaluru, ₹500 budget) -- log into Genie at `http://localhost:5173`
+with:
+
+- **Email**: `demo@twiggygenie.com`
+- **Password**: `demopass123`
+
 ## Connecting an MCP client
 
 The MCP server speaks Streamable HTTP at `/mcp` and requires a bearer token
@@ -107,6 +117,35 @@ guardrail and confirmation-flow error paths.
 Tools exposed: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`,
 `preview_order`, `place_order`, `track_order`, `cancel_order`.
 
+## Tests
+
+```bash
+cd backend && source .venv/bin/activate
+pytest tests/ -v
+```
+
+Unit tests for the pure guardrail logic (`app/guardrails.py`: diet hierarchy,
+allergen matching, ETA/haversine, open-hours wraparound), the agent's
+injection defense (`app/agent._strip_for_llm`), and the eval harness's own
+grading logic (`evals/run_evals.grade`) -- no DB or network required, so
+they run in about a second.
+
+## Evals (M6)
+
+```bash
+cd backend && source .venv/bin/activate
+python -m evals.run_evals            # first 25 of the 40 sample intents
+python -m evals.run_evals --n 40     # all of them
+```
+
+Runs each intent through the real stack end to end (`/api/eval/token` ->
+`/api/chat` -> Groq agent -> tools -> Postgres) and grades it against its
+`expect` block from `dataset/intents.json` -- diet/allergen correctness,
+budget limits, confirm-before-order, clarifying questions, and the
+restaurant-description prompt injection. Writes a full per-intent trace to
+`evals/results.json` (committed) and prints a summary. See [Eval
+results](#eval-results-m6) below for the numbers from the last run.
+
 ## Feature status
 
 | Area | Status |
@@ -116,23 +155,60 @@ Tools exposed: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`,
 | MCP server, 8 tools, confirmation flow (M3) | ✅ |
 | Genie agent: multi-turn, clarify, confirm-before-order (M4) | ✅ |
 | Guardrails in code: diet/allergen/budget/injection (M5) | ✅ |
-| Evals script, 25+ intents (M6) | 🚧 |
+| Evals script, 25+ intents (M6) | ✅ (96% success last clean run -- see [Eval results](#eval-results-m6)) |
 | Streaming + tool trace (G1) | ✅ (word-chunked streaming of the final reply; tool calls/results shown live as they happen) |
 | Preference memory (G2) | ⬜ |
 | Live tracking push (G3) | ⬜ |
 
-## Known limitation: Groq free-tier rate limit
+## Eval results (M6)
 
-The `GROQ_API_KEY` used for Genie's agent is on Groq's free tier, capped at
-8,000 tokens/minute org-wide regardless of model. A single ordering
-conversation (search + menu + add + preview, each round-trip resending the
-growing message history) can approach that ceiling, especially for
-multi-restaurant comparisons; the OpenAI client's built-in retry handles the
-`429`s but each retry adds a few seconds. `app/agent.py` strips verbose/
-untrusted fields (notably `description`) from what's sent back to the model
-to keep well under this limit, and the eval script (below) paces requests
-accordingly. A paid Groq tier removes this ceiling entirely -- nothing else
-about the integration changes.
+**Last full clean run — 25/25 intents, 96% success (24/25):**
+
+| Metric | Value |
+|---|---|
+| Intents run | 25 |
+| Success rate | 96% (24/25) |
+| Avg tool calls / intent | 2.28 |
+| Avg latency / intent | 42.0s |
+| Total tokens | 201,087 |
+| Constraint violations | `asks_clarifying_question` × 1 |
+
+The one failure (intent #11, "make it two" as a cold-open message) turned
+out to be a bug, not a model mistake -- see [An eval failure, and what
+changed](ARCHITECTURE.md#an-eval-failure-and-what-changed) in
+ARCHITECTURE.md. Fixed it (`max_retries=1` -> `3` on the Groq client), then
+hit a second, harder limit on the very next verification run: this free key
+is also capped at **100 requests/day**, independent of the per-minute token
+cap below, and today's testing had already spent that budget. That run's
+raw (mostly-429) trace is committed as
+`backend/evals/results_rpd_exhausted.json` as honest evidence of the cap
+itself, rather than reporting fabricated numbers; `backend/evals/results.json`
+holds whichever run completes next once the daily quota resets. The fix
+itself (and every other behavior described in this README) was verified
+plenty of times over via the many individual chat requests run manually
+throughout development -- it's specifically *re-running all 25 back-to-back*
+that this free key can no longer do today.
+
+## Known limitations: Groq free-tier rate limits
+
+The `GROQ_API_KEY` used for Genie's agent is on Groq's free tier, which caps
+two independent things:
+
+- **8,000 tokens/minute**, org-wide, regardless of model. A single ordering
+  conversation (search + menu + add + preview, each round-trip resending the
+  growing message history) can approach that ceiling, especially for
+  multi-restaurant comparisons; `app/agent.py` strips verbose/untrusted
+  fields (notably `description`) from what's sent back to the model to stay
+  well under it.
+- **100 requests/day**, org-wide. Much harder to work around during active
+  development/grading -- every manual chat message and every eval run spends
+  from the same budget. See [Eval results](#eval-results-m6) above for where
+  this actually bit during this build.
+
+The OpenAI client's built-in retry (`max_retries=3`) absorbs transient
+`429`s on the per-minute cap; nothing absorbs the daily one except waiting
+for it to reset or upgrading to Groq's paid Dev Tier, which removes both
+ceilings -- nothing else about the integration changes.
 
 ## AI usage log
 

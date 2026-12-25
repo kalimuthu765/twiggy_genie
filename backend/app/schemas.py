@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Optional
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 from app.models import Diet, OrderStatus
 
@@ -41,8 +41,7 @@ class ProfileOut(BaseModel):
     budget: int
     address: Optional[str] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class RestaurantOut(BaseModel):
@@ -57,8 +56,7 @@ class RestaurantOut(BaseModel):
     price_band: int
     eta_minutes: Optional[int] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class DishOut(BaseModel):
@@ -73,8 +71,7 @@ class DishOut(BaseModel):
     prep_minutes: int
     rating: float
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class AddToCartRequest(BaseModel):
@@ -118,5 +115,4 @@ class OrderOut(BaseModel):
     eta_minutes: int
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)

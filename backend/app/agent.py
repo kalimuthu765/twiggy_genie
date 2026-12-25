@@ -230,8 +230,9 @@ def _dispatch_tool(db: Session, user: User, name: str, args: dict) -> dict:
 
 async def run_agent(db: Session, user: User, history: list[dict]) -> AsyncGenerator[dict, None]:
     """history: [{"role": "user"|"assistant", "content": str}, ...] ending with the latest user turn."""
-    client = AsyncOpenAI(api_key=settings.groq_api_key, base_url="https://api.groq.com/openai/v1", max_retries=1, timeout=30.0)
+    client = AsyncOpenAI(api_key=settings.groq_api_key, base_url="https://api.groq.com/openai/v1", max_retries=3, timeout=45.0)
     messages = [{"role": "system", "content": _system_prompt(user)}] + history
+    usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "steps": 0}
 
     for _ in range(MAX_STEPS):
         try:
@@ -244,7 +245,14 @@ async def run_agent(db: Session, user: User, history: list[dict]) -> AsyncGenera
         except Exception as e:
             logger.exception("Groq call failed")
             yield {"type": "error", "message": f"LLM call failed: {e}"}
+            yield {"type": "usage", "usage": usage}
             return
+
+        usage["steps"] += 1
+        if resp.usage:
+            usage["prompt_tokens"] += resp.usage.prompt_tokens or 0
+            usage["completion_tokens"] += resp.usage.completion_tokens or 0
+            usage["total_tokens"] += resp.usage.total_tokens or 0
 
         msg = resp.choices[0].message
 
@@ -272,8 +280,10 @@ async def run_agent(db: Session, user: User, history: list[dict]) -> AsyncGenera
         for word in text.split(" "):
             yield {"type": "token", "text": word + " "}
         yield {"type": "message", "content": text}
+        yield {"type": "usage", "usage": usage}
         yield {"type": "done"}
         return
 
     yield {"type": "error", "message": "Reached the tool-call step limit without a final answer."}
+    yield {"type": "usage", "usage": usage}
     yield {"type": "done"}

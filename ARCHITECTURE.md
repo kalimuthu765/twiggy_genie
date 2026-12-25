@@ -101,3 +101,26 @@ with the right delta.
 - **JWT bearer tokens** for both signup/login and `/api/eval/token`: one auth mechanism for the whole system, so the MCP server's per-user auth is just "is this a valid JWT for an existing user," identical for real and eval users.
 - **Agent tool loop is non-streaming, final reply is word-chunked**: Groq's tool-calling deltas under streaming are more complex to assemble correctly than the latency saved is worth here; the loop makes plain (non-streaming) calls while deciding tool calls, then streams the final text word-by-word over SSE once it has it. Net effect for the user is the same -- a visibly streaming reply -- without the added complexity of a partial-JSON tool-call accumulator.
 - **No real browser available for frontend testing in this environment**: the sandbox this was built in has no GUI browser reachable from the dev server's `localhost`. The frontend's actual networking/SSE-parsing code (`frontend/src/api.js`) was verified by running it, verbatim, in a small Node script against the live backend (see commit history) and `npm run build` was confirmed to produce a clean bundle; it has not been visually exercised in a browser. Worth a manual click-through before the walkthrough.
+
+## An eval failure, and what changed
+
+First 25-intent run: 24/25 passed, one hard failure on intent #11 ("make it
+two", sent as the very first message of a fresh conversation -- nothing to
+double yet, so the only correct move is a clarifying question). The agent
+never got that far: the whole turn returned zero tool calls, an empty reply,
+and zero token usage logged -- not the model answering badly, but the Groq
+call itself throwing before a single response came back.
+
+The cause was upstream of anything prompt-related: `app/agent.py` built its
+`AsyncOpenAI` client with `max_retries=1`. Running the eval suite sends 25
+back-to-back conversations against a free-tier key capped at 8,000 tokens/
+minute (see the README's rate-limit section); by intent #11 the per-minute
+budget was already tight, one `429` came back, the single retry wasn't
+enough to clear it, and the turn died with no fallback. The fix was a
+one-line change -- `max_retries=1` to `max_retries=3` with a longer
+`timeout` -- plus making the eval harness itself surface in-stream
+`{"type": "error"}` events as a first-class failure reason (`agent_error` in
+`evals/results.json`) instead of silently reporting an empty reply, so the
+next time this happens it's diagnosable from the trace alone instead of
+needing a re-run to reproduce. Re-ran after the fix: see [Eval
+results](README.md#eval-results-m6) in the README for the numbers.
