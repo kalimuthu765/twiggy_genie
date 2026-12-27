@@ -3,9 +3,17 @@
 Order food from any MCP-capable AI assistant (Claude, Cursor, ChatGPT) or
 from Twiggy's own agent, Genie — built for the India AI Open Round 2 brief.
 
+**Live**: [frontend-sable-one-99.vercel.app](https://frontend-sable-one-99.vercel.app) ·
+backend/MCP at [twiggy-backend-production-9910b3f5.up.railway.app](https://twiggy-backend-production-9910b3f5.up.railway.app)
+(`/mcp` for MCP clients, `/health` for a liveness check). Test login:
+`demo@twiggygenie.com` / `demopass123`. Genie's live chat depends on a
+free-tier Groq key that may be rate-limited at any given moment -- see
+[Known limitations](#known-limitations-groq-free-tier-rate-limits) below;
+the REST API and MCP server don't depend on Groq and are unaffected.
+
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the system diagram, data model and
-trade-offs, and [DEPLOY.md](DEPLOY.md) for deploying it (not yet deployed --
-runs locally per the Setup section below).
+trade-offs, and [DEPLOY.md](DEPLOY.md) for how it's deployed (Railway +
+Vercel) and how to redeploy it.
 
 ## Repo layout
 
@@ -73,8 +81,8 @@ Two ways to get a bearer token for the MCP server (`/mcp`):
 ### Test login
 
 `python -m app.seed` also creates one ready-made account (veg, allergic to
-peanut, Bengaluru, ₹500 budget) -- log into Genie at `http://localhost:5173`
-with:
+peanut, Bengaluru, ₹500 budget) -- log into Genie (locally at
+`http://localhost:5173`, or live at the link at the top of this README) with:
 
 - **Email**: `demo@twiggygenie.com`
 - **Password**: `demopass123`
@@ -85,7 +93,7 @@ The MCP server speaks Streamable HTTP at `/mcp` and requires a bearer token
 per request (same JWTs as the REST API). Point Claude Desktop, Cursor, or
 MCP Inspector at:
 
-- URL: `https://<your-deployed-backend>/mcp` (or `http://localhost:8000/mcp` locally)
+- URL: `https://twiggy-backend-production-9910b3f5.up.railway.app/mcp` (live) or `http://localhost:8000/mcp` (local)
 - Transport: Streamable HTTP
 - Auth: `Authorization: Bearer <token from /api/eval/token or /api/auth/login>`
 

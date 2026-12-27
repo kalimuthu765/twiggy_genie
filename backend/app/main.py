@@ -1,9 +1,12 @@
 import asyncio
 import contextlib
+from urllib.parse import urlparse
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from mcp.server.transport_security import TransportSecuritySettings
 
+from app.config import settings
 from app.database import Base, engine
 from app.mcp_server import mcp_server
 from app.routers import auth, restaurants, cart, orders, eval as eval_router, chat
@@ -11,7 +14,21 @@ from app.simulator import simulator_loop
 
 Base.metadata.create_all(bind=engine)
 
-mcp_asgi_app = mcp_server.streamable_http_app(streamable_http_path="/mcp")
+# streamable_http_app() only auto-enables DNS-rebinding Host-header checks
+# for host in {127.0.0.1, localhost, ::1} (its default `host` param), so a
+# deployed server's real hostname would otherwise be silently rejected with
+# "Invalid Host header". Configure it explicitly instead, so the real public
+# host is both known and actually checked (never skip the protection outright).
+_issuer_host = urlparse(settings.mcp_issuer_url).hostname or "localhost"
+_transport_security = TransportSecuritySettings(
+    enable_dns_rebinding_protection=True,
+    allowed_hosts=[_issuer_host, "localhost", "127.0.0.1"],
+    allowed_origins=[settings.mcp_issuer_url, "http://localhost:5173"],
+)
+
+mcp_asgi_app = mcp_server.streamable_http_app(
+    streamable_http_path="/mcp", transport_security=_transport_security,
+)
 
 
 @contextlib.asynccontextmanager

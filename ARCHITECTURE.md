@@ -100,7 +100,33 @@ with the right delta.
 - **Haversine + flat speed ETA** instead of a real routing API: no external dependency/cost, good enough for relative ranking and filtering; documented here as a known simplification.
 - **JWT bearer tokens** for both signup/login and `/api/eval/token`: one auth mechanism for the whole system, so the MCP server's per-user auth is just "is this a valid JWT for an existing user," identical for real and eval users.
 - **Agent tool loop is non-streaming, final reply is word-chunked**: Groq's tool-calling deltas under streaming are more complex to assemble correctly than the latency saved is worth here; the loop makes plain (non-streaming) calls while deciding tool calls, then streams the final text word-by-word over SSE once it has it. Net effect for the user is the same -- a visibly streaming reply -- without the added complexity of a partial-JSON tool-call accumulator.
-- **No real browser available for frontend testing in this environment**: the sandbox this was built in has no GUI browser reachable from the dev server's `localhost`. The frontend's actual networking/SSE-parsing code (`frontend/src/api.js`) was verified by running it, verbatim, in a small Node script against the live backend (see commit history) and `npm run build` was confirmed to produce a clean bundle; it has not been visually exercised in a browser. Worth a manual click-through before the walkthrough.
+- **Frontend was built without a browser available, then verified live after deploying**: the local sandbox this was built in has no GUI browser reachable from the local dev server's `localhost`, so the networking/SSE-parsing logic was first verified by running it, verbatim, in a Node script against the live backend. Once deployed to a real public URL, it *was* exercised in an actual Chrome session end to end -- login, a full search -> menu -> cart -> preview -> confirm -> place cycle, with the cart panel updating live and the placed order showing in the UI. See [A live-browser finding: confirmation phrasing](#a-live-browser-finding-confirmation-phrasing) below for what that session caught.
+
+## A live-browser finding: confirmation phrasing
+
+Live run: asked for "one spicy veg dish under 300 rupees" -> got a correct
+preview (Medu Vada, ₹286, ETA 41 min) and a "would you like to place this
+order?" question, exactly as designed. Replying **"yes place it"** didn't
+place it -- the agent re-ran the whole search/menu/add flow instead,
+doubling the cart to ₹572, then noticed the mismatch itself and corrected it
+back to ₹286 via a negative-quantity `add_to_cart`, landing back at another
+confirmation question instead of calling `place_order`. Replying plainly
+**"yes"** on that next turn worked immediately: `preview_order` ->
+`place_order` -> order placed, cart cleared, order card shown.
+
+Read literally, "yes place it" contains an imperative ("place it") that
+competed with the system prompt's instruction to treat *any* request as
+needing its own search/add/preview pass, rather than being read as
+*confirmation of the specific preview already on screen*. The model
+self-corrected the resulting duplicate rather than leaving a stray order or
+double-charging anything, which is the safe failure mode guardrails are
+meant to produce -- but it's a genuine multi-turn confirmation-parsing
+nuance worth tightening the system prompt for if this goes further (e.g.
+explicitly: "an affirmative reply that also restates the action, like 'yes
+place it', still confirms the existing preview -- it is not a new request").
+Left as-is here since it never violated a guardrail and resolved on the very
+next turn, but it's exactly the kind of thing the AI walkthrough should be
+able to discuss concretely.
 
 ## An eval failure, and what changed
 
